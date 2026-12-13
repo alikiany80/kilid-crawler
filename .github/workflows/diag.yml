@@ -6,28 +6,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Runner egress info
+      - name: Challenge body + detail + api probes
         run: |
-          curl -s -m 15 https://ipinfo.io/json | head -c 400 || true
-          echo
-      - name: Probe kilid.com
-        run: |
-          UA_BROWSER="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
-          for i in 1 2 3; do
-            echo "--- attempt $i: default UA, /buy"
-            curl -s -m 25 -o /tmp/b.html -D /tmp/h.txt -w "code=%{http_code} size=%{size_download} time=%{time_total}\n" -A "$UA_BROWSER" -H "RSC: 1" https://kilid.com/buy
-            head -12 /tmp/h.txt | grep -i -E "^HTTP|server|x-|cf-|retry|location" || true
-            head -c 300 /tmp/b.html | tr '\n' ' '; echo
-            sleep 3
-          done
-          echo "--- API page 2"
-          curl -s -m 25 -o /tmp/a.json -w "code=%{http_code} size=%{size_download}\n" -A "$UA_BROWSER" "https://kilid.com/api/listings?url=%2Fbuy&page=2"
-          head -c 200 /tmp/a.json; echo
-          echo "--- full browser headers"
-          curl -s -m 25 -o /tmp/c.html -w "code=%{http_code} size=%{size_download}\n" -A "$UA_BROWSER" -H "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" -H "Accept-Language: fa,en;q=0.8" -H "Sec-Fetch-Dest: document" -H "Sec-Fetch-Mode: navigate" -H "Sec-Fetch-Site: none" -H "Upgrade-Insecure-Requests: 1" https://kilid.com/buy
-          head -c 300 /tmp/c.html | tr '\n' ' '; echo
-          echo "--- ipv4 forced"
-          curl -4 -s -m 25 -o /dev/null -w "code=%{http_code}\n" -A "$UA_BROWSER" https://kilid.com/buy
-          echo "--- other iranian sites"
-          curl -s -m 20 -o /dev/null -w "mrestate code=%{http_code}\n" -A "$UA_BROWSER" -L https://mrestate.ir/
-          curl -s -m 20 -o /dev/null -w "digikala code=%{http_code}\n" -A "$UA_BROWSER" https://www.digikala.com/
+          UA="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+          echo "=== BODY /buy"; curl -s -m 25 -A "$UA" -c /tmp/cj https://kilid.com/buy | tr -s ' \n' ' ' | head -c 2500; echo
+          echo "=== cookies after"; cat /tmp/cj | grep -v '^# ' | cut -c1-160
+          echo "=== detail (RSC)"; curl -s -m 25 -o /tmp/d -w "code=%{http_code} size=%{size_download}\n" -A "$UA" -H "RSC: 1" https://kilid.com/detail/3710347
+          echo "=== detail (html)"; curl -s -m 25 -o /tmp/d2 -w "code=%{http_code} size=%{size_download}\n" -A "$UA" https://kilid.com/detail/3710347
+          echo "=== rsc /rent"; curl -s -m 25 -o /dev/null -w "code=%{http_code}\n" -A "$UA" -H "RSC: 1" https://kilid.com/rent
+          echo "=== api rent p2/p3"; for p in 2 3; do curl -s -m 25 -o /dev/null -w "p$p code=%{http_code} size=%{size_download}\n" -A "$UA" "https://kilid.com/api/listings?url=%2Frent&page=$p"; done
+          echo "=== api regions"; curl -s -m 25 -o /dev/null -w "code=%{http_code}\n" -A "$UA" "https://kilid.com/api/regions?cityId=272905"
+          echo "=== api page1 variants"; for q in "url=%2Fbuy&page=1" "url=%2Fbuy%3Fpage%3D1&page=2" "url=%2Fbuy&page=2&sort=newest"; do curl -s -m 25 -o /dev/null -w "$q code=%{http_code} size=%{size_download}\n" -A "$UA" "https://kilid.com/api/listings?$q"; done
