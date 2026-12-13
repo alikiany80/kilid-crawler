@@ -1,0 +1,33 @@
+name: diag
+on:
+  workflow_dispatch:
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Runner egress info
+        run: |
+          curl -s -m 15 https://ipinfo.io/json | head -c 400 || true
+          echo
+      - name: Probe kilid.com
+        run: |
+          UA_BROWSER="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+          for i in 1 2 3; do
+            echo "--- attempt $i: default UA, /buy"
+            curl -s -m 25 -o /tmp/b.html -D /tmp/h.txt -w "code=%{http_code} size=%{size_download} time=%{time_total}\n" -A "$UA_BROWSER" -H "RSC: 1" https://kilid.com/buy
+            head -12 /tmp/h.txt | grep -i -E "^HTTP|server|x-|cf-|retry|location" || true
+            head -c 300 /tmp/b.html | tr '\n' ' '; echo
+            sleep 3
+          done
+          echo "--- API page 2"
+          curl -s -m 25 -o /tmp/a.json -w "code=%{http_code} size=%{size_download}\n" -A "$UA_BROWSER" "https://kilid.com/api/listings?url=%2Fbuy&page=2"
+          head -c 200 /tmp/a.json; echo
+          echo "--- full browser headers"
+          curl -s -m 25 -o /tmp/c.html -w "code=%{http_code} size=%{size_download}\n" -A "$UA_BROWSER" -H "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" -H "Accept-Language: fa,en;q=0.8" -H "Sec-Fetch-Dest: document" -H "Sec-Fetch-Mode: navigate" -H "Sec-Fetch-Site: none" -H "Upgrade-Insecure-Requests: 1" https://kilid.com/buy
+          head -c 300 /tmp/c.html | tr '\n' ' '; echo
+          echo "--- ipv4 forced"
+          curl -4 -s -m 25 -o /dev/null -w "code=%{http_code}\n" -A "$UA_BROWSER" https://kilid.com/buy
+          echo "--- other iranian sites"
+          curl -s -m 20 -o /dev/null -w "mrestate code=%{http_code}\n" -A "$UA_BROWSER" -L https://mrestate.ir/
+          curl -s -m 20 -o /dev/null -w "digikala code=%{http_code}\n" -A "$UA_BROWSER" https://www.digikala.com/
