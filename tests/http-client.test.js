@@ -49,6 +49,36 @@ test('HttpClient follows a 307 challenge, keeps its cookies and sends RSC header
   assert.equal(seen[1].rsc, '1');
 });
 
+test('HttpClient solves the ArvanCloud proof-of-work 403 page, then retries with the kc cookie', async () => {
+  const challenge = '<html><script>var C="abc.1.def", Z=2, P="0".repeat(Z); f.action="/__verify";</script></html>';
+  const seen = [];
+  const client = new HttpClient({
+    delayMs: 0,
+    sleep: async () => {},
+    fetch: async (url, init) => {
+      seen.push({ url, method: init.method || 'GET', cookie: init.headers.Cookie, body: init.body });
+      if (url.endsWith('/__verify')) {
+        return new Response(null, { status: 302, headers: { location: '/buy', 'set-cookie': 'kc=tok; Path=/' } });
+      }
+      if (!init.headers.Cookie) return new Response(challenge, { status: 403 });
+      return new Response('listing-data', { status: 200 });
+    }
+  });
+  assert.equal(await client.getText('https://example.test/buy'), 'listing-data');
+  assert.deepEqual(seen.map(s => s.method + ' ' + new URL(s.url).pathname), ['GET /buy', 'POST /__verify', 'GET /buy']);
+  const form = new URLSearchParams(seen[1].body);
+  assert.equal(form.get('c'), 'abc.1.def');
+  assert.ok(require('node:crypto').createHash('sha256').update('abc.1.def' + form.get('n')).digest('hex').startsWith('00'));
+  assert.equal(seen[2].cookie, 'kc=tok');
+});
+
+test('HttpClient does not loop on a plain 403 that is not the challenge', async () => {
+  let calls = 0;
+  const client = new HttpClient({ delayMs: 0, sleep: async () => {}, fetch: async () => { calls++; return new Response('forbidden', { status: 403 }); } });
+  await assert.rejects(client.getText('https://example.test/x'), err => err instanceof HttpError && err.status === 403);
+  assert.equal(calls, 1);
+});
+
 test('HttpClient throttles requests by delayMs', async () => {
   const sleeps = [];
   const client = new HttpClient({ delayMs: 1000, sleep: async ms => sleeps.push(ms), fetch: async () => new Response('ok') });

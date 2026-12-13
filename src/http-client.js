@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const { createLogger } = require('./logger');
 
 const log = createLogger('http');
@@ -38,6 +39,28 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
  * retries with backoff on network errors / 5xx, and longer backoff on 429 (rate limit).
  * Only used for idempotent reads (GET, and search POSTs that do not mutate state).
  */
+
+/**
+ * ArvanCloud "browser check" used by kilid.com: a 403 HTML page embedding a proof-of-work
+ * (find n so that sha256(C + n) starts with Z zeros) that the browser POSTs to /__verify, which
+ * answers 302 + a 24h `kc` cookie. Returns {c, z} when the body is that page, else null.
+ */
+function parsePowChallenge(body) {
+  if (typeof body !== 'string' || !body.includes('/__verify')) return null;
+  const c = body.match(/\bC="([^"]+)"/);
+  const z = body.match(/\bZ=(\d+)/);
+  if (!c || !z) return null;
+  return { c: c[1], z: Number(z[1]) };
+}
+
+function solvePow(c, z, maxIter = 20_000_000) {
+  const prefix = '0'.repeat(z);
+  for (let n = 0; n < maxIter; n++) {
+    if (crypto.createHash('sha256').update(c + n).digest('hex').startsWith(prefix)) return n;
+  }
+  return null;
+}
+
 class HttpClient {
   constructor(options = {}) {
     this.jar = new CookieJar();
@@ -104,6 +127,29 @@ class HttpClient {
     return 1000 * 2 ** (attempt - 1);
   }
 
+  /** If `res` is the PoW browser-check page, solve it and obtain the `kc` cookie. Returns true when solved. */
+  async solveChallenge(res, url) {
+    let body;
+    try { body = await res.clone().text(); } catch { return false; }
+    const ch = parsePowChallenge(body);
+    if (!ch) return false;
+    const n = solvePow(ch.c, ch.z);
+    if (n === null) return false;
+    const origin = new URL(url).origin;
+    const path = new URL(url).pathname + new URL(url).search;
+    const verify = await this.fetchImpl(`${origin}/__verify`, {
+      method: 'POST',
+      headers: this.buildHeaders({ 'Content-Type': 'application/x-www-form-urlencoded' }),
+      body: new URLSearchParams({ n: String(n), c: ch.c, r: path }).toString(),
+      redirect: 'manual',
+      signal: AbortSignal.timeout(this.timeoutMs)
+    });
+    this.jar.setCookiesFromHeaders(verify.headers);
+    await verify.arrayBuffer().catch(() => {});
+    log.info('solved browser-check challenge', { n, status: verify.status });
+    return verify.status >= 200 && verify.status < 400;
+  }
+
   async request(url, options = {}) {
     let lastError = null;
     for (let attempt = 1; attempt <= this.maxRetries; attempt++) {
@@ -112,6 +158,16 @@ class HttpClient {
         res = await this.fetchOnce(url, options);
       } catch (err) {
         lastError = err;
+      }
+
+      if (res && res.status === 403 && !options.powSolved) {
+        const solved = await this.solveChallenge(res, url);
+        if (solved) {
+          res = null;
+          options = { ...options, powSolved: true };
+          attempt--; // the challenge round-trip does not consume a retry
+          continue;
+        }
       }
 
       if (res) {
@@ -169,4 +225,4 @@ class HttpClient {
   }
 }
 
-module.exports = { HttpClient, HttpError, CookieJar };
+module.exports = { HttpClient, HttpError, CookieJar, parsePowChallenge, solvePow };
