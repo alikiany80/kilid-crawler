@@ -105,6 +105,12 @@ test('parsePage1Rsc extracts unique listing objects from the flight payload', ()
   assert.deepEqual(parsed.map(i => i.id), ['9000001', '9000002']);
 });
 
+test('parsePage1Rsc tolerates extra trailing fields after "featured" (e.g. textures)', () => {
+  const items = fixture('kilid/list-buy-page2.json').items.map(i => ({ ...i, featured: false, textures: [], extra: { a: '}' } }));
+  const parsed = parsePage1Rsc(page1Rsc(items));
+  assert.deepEqual(parsed.map(i => i.id), ['9000001', '9000002']);
+});
+
 function fakeClient(routes) {
   const calls = [];
   const lookup = url => {

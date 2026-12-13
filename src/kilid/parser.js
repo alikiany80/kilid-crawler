@@ -4,19 +4,23 @@ const log = createLogger('kilid-parser');
 
 function parsePage1Rsc(rscText) {
   const items = [];
-  // Match listing objects: {"id":"...","title":...,"featured":(true|false)}
-  // Next.js RSC flight chunks serialize listings as JSON fragments
-  const regex = /\{"id":"(\d+)","title":.+?"featured":(?:true|false)\}/g;
-  let match;
+  // Next.js RSC flight chunks serialize listings as JSON objects: {"id":"123","title":...}.
+  // Find each object start and let findObjectEnd locate the matching brace, so new trailing
+  // fields (e.g. "textures") never break parsing.
+  const startRe = /\{"id":"(\d+)","title":/g;
   const seenIds = new Set();
+  let match;
 
-  while ((match = regex.exec(rscText)) !== null) {
+  while ((match = startRe.exec(rscText)) !== null) {
+    const end = findObjectEnd(rscText, match.index);
+    if (end === -1) continue;
     try {
-      const obj = JSON.parse(match[0]);
+      const obj = JSON.parse(rscText.slice(match.index, end));
       if (obj.id && !seenIds.has(obj.id)) {
         seenIds.add(obj.id);
         items.push(obj);
       }
+      startRe.lastIndex = end;
     } catch {
       // ignore partial chunk match
     }
