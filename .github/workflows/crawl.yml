@@ -21,7 +21,7 @@ concurrency:
 jobs:
   crawl:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -54,4 +54,14 @@ jobs:
           mkdir -p data
           MODE="${{ github.event.inputs.mode || 'recent' }}"
           PAGES="${{ github.event.inputs.pages || '5' }}"
-          node bin/kilid-crawler.js --mode="$MODE" --pages="$PAGES" --output=http,sqlite --stop-after=15
+          # kilid.com intermittently answers 504/slow for a minute or two; re-running is safe
+          # (state lives in sqlite, the sink upserts), so retry the whole crawl with a longer pause.
+          for attempt in 1 2 3; do
+            if node bin/kilid-crawler.js --mode="$MODE" --pages="$PAGES" --output=http,sqlite --stop-after=15; then
+              exit 0
+            fi
+            echo "::warning::crawl attempt $attempt failed"
+            [ "$attempt" -lt 3 ] && sleep 120
+          done
+          echo "::error::crawl failed after 3 attempts"
+          exit 1
